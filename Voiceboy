@@ -1,0 +1,92 @@
+import os
+import asyncio
+import edge_tts
+import openai
+from aiogram import Bot, Dispatcher, types
+from aiogram.types import FSInputFile
+import tempfile
+import logging
+import subprocess
+
+# ===== ТВОИ ДАННЫЕ =====
+TELEGRAM_TOKEN = "8395929801:AAH3WEKeRRDWSIp3uJLA-Kzb9j9glp950Sw"
+DEEPSEEK_KEY = "sk-2af38609024742e2bbdbfb0f04d95a1e"
+# =======================
+
+# Настройка логирования
+logging.basicConfig(level=logging.INFO)
+
+# Создаем бота
+bot = Bot(token=TELEGRAM_TOKEN)
+dp = Dispatcher()
+
+# Подключаем DeepSeek
+client = openai.OpenAI(
+    api_key=DEEPSEEK_KEY,
+    base_url="https://api.deepseek.com"
+)
+
+# Команда /start
+@dp.message(lambda message: message.text == "/start")
+async def cmd_start(message: types.Message):
+    await message.reply(
+        "🌟 Привет! Я Меган, твой голосовой помощник.\n\n"
+        "Просто напиши мне что-нибудь, и я отвечу голосом!"
+    )
+
+# Обработка всех сообщений
+@dp.message()
+async def handle_message(message: types.Message):
+    try:
+        # Показываем что печатает
+        await bot.send_chat_action(message.chat.id, action="typing")
+        
+        # Получаем ответ от DeepSeek
+        response = client.chat.completions.create(
+            model="deepseek-chat",
+            messages=[
+                {"role": "system", "content": "Ты - Меган, заботливый голосовой помощник. Отвечай кратко и тепло, как друг. Используй русский язык."},
+                {"role": "user", "content": message.text}
+            ]
+        )
+        answer = response.choices[0].message.content
+        
+        # Сначала отправляем текст (на всякий случай)
+        await message.reply(answer)
+        
+        # Создаем голосовое сообщение
+        await bot.send_chat_action(message.chat.id, action="record_voice")
+        
+        # Используем Microsoft голос
+        voice = "ru-RU-DariyaNeural"  # Красивый женский голос
+        communicate = edge_tts.Communicate(answer, voice)
+        
+        # Сохраняем во временный файл
+        with tempfile.NamedTemporaryFile(delete=False, suffix='.mp3') as tmp:
+            mp3_path = tmp.name
+        
+        await communicate.save(mp3_path)
+        
+        # Конвертируем в формат OGG для Telegram
+        ogg_path = mp3_path.replace('.mp3', '.ogg')
+        subprocess.run(['ffmpeg', '-i', mp3_path, '-c:a', 'libopus', ogg_path, '-y'])
+        
+        # Отправляем голосовое
+        voice_file = FSInputFile(ogg_path)
+        await message.reply_voice(voice_file)
+        
+        # Удаляем временные файлы
+        os.unlink(mp3_path)
+        os.unlink(ogg_path)
+        
+    except Exception as e:
+        logging.error(f"Ошибка: {e}")
+        await message.reply("Извини, у меня техническая проблема. Попробуй еще раз.")
+
+# Запуск бота
+async def main():
+    print("Бот Меган запущен!")
+    await dp.start_polling(bot)
+
+if __name__ == "__main__":
+    asyncio.run(main())
